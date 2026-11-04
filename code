@@ -1,0 +1,246 @@
+import argparse
+import os
+import time
+import psutil
+from datetime import datetime
+
+
+REFRESH_INTERVAL = 3
+TOP_PROCESSES = 10
+
+
+def clear_screen():
+    """Clear the terminal screen."""
+    os.system("clear")
+
+
+def get_cpu_information():
+    """Return CPU utilization and core information."""
+    cpu_usage = psutil.cpu_percent(interval=0.5)
+    logical_cores = psutil.cpu_count(logical=True)
+    physical_cores = psutil.cpu_count(logical=False)
+
+    return cpu_usage, logical_cores, physical_cores
+
+
+def get_memory_information():
+    """Return RAM utilization information."""
+    memory = psutil.virtual_memory()
+
+    total_gb = memory.total / (1024 ** 3)
+    used_gb = memory.used / (1024 ** 3)
+    available_gb = memory.available / (1024 ** 3)
+
+    return total_gb, used_gb, available_gb, memory.percent
+
+
+def get_disk_information():
+    """Return disk utilization information."""
+    disk = psutil.disk_usage("/")
+
+    total_gb = disk.total / (1024 ** 3)
+    used_gb = disk.used / (1024 ** 3)
+    free_gb = disk.free / (1024 ** 3)
+
+    return total_gb, used_gb, free_gb, disk.percent
+
+
+def get_top_processes():
+    """Return the top processes based on CPU consumption."""
+    processes = []
+
+    for process in psutil.process_iter(
+        ["pid", "name", "memory_percent"]
+    ):
+        try:
+            process.cpu_percent(interval=None)
+
+            processes.append(process)
+
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+
+    # Wait briefly to calculate process CPU utilization.
+    time.sleep(0.2)
+
+    process_information = []
+
+    for process in processes:
+        try:
+            cpu_usage = process.cpu_percent(interval=None)
+
+            memory_usage = process.info.get(
+                "memory_percent", 0.0
+            )
+
+            process_information.append({
+                "pid": process.pid,
+                "name": process.info.get("name", "Unknown"),
+                "cpu": cpu_usage,
+                "memory": memory_usage or 0.0
+            })
+
+        except (
+            psutil.NoSuchProcess,
+            psutil.AccessDenied
+        ):
+            continue
+
+    process_information.sort(
+        key=lambda item: item["cpu"],
+        reverse=True
+    )
+
+    return process_information[:TOP_PROCESSES]
+
+
+def display_dashboard():
+    """Display the complete system monitoring dashboard."""
+
+    while True:
+        clear_screen()
+
+        print("=" * 75)
+        print("          LINUX SYSTEM RESOURCE AND PROCESS MONITOR")
+        print("=" * 75)
+
+        print(
+            "System Time:",
+            datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        )
+
+        # CPU Information
+        cpu, logical, physical = get_cpu_information()
+
+        print("\n[1] CPU INFORMATION")
+        print("-" * 75)
+        print(f"CPU Utilization : {cpu:.2f}%")
+        print(f"Logical Cores   : {logical}")
+        print(f"Physical Cores  : {physical}")
+
+        # Memory Information
+        total, used, available, percentage = (
+            get_memory_information()
+        )
+
+        print("\n[2] MEMORY INFORMATION")
+        print("-" * 75)
+        print(f"Total RAM       : {total:.2f} GB")
+        print(f"Used RAM        : {used:.2f} GB")
+        print(f"Available RAM   : {available:.2f} GB")
+        print(f"RAM Utilization : {percentage:.2f}%")
+
+        # Disk Information
+        total_disk, used_disk, free_disk, disk_percent = (
+            get_disk_information()
+        )
+
+        print("\n[3] DISK INFORMATION")
+        print("-" * 75)
+        print(f"Total Disk      : {total_disk:.2f} GB")
+        print(f"Used Disk       : {used_disk:.2f} GB")
+        print(f"Free Disk       : {free_disk:.2f} GB")
+        print(f"Disk Utilization: {disk_percent:.2f}%")
+
+        # Process Information
+        print("\n[4] TOP 10 CPU-CONSUMING PROCESSES")
+        print("-" * 75)
+
+        print(
+            f"{'PID':<10}"
+            f"{'PROCESS NAME':<30}"
+            f"{'CPU (%)':<15}"
+            f"{'MEMORY (%)':<15}"
+        )
+
+        print("-" * 75)
+
+        processes = get_top_processes()
+
+        for process in processes:
+            print(
+                f"{process['pid']:<10}"
+                f"{process['name'][:28]:<30}"
+                f"{process['cpu']:<15.2f}"
+                f"{process['memory']:<15.2f}"
+            )
+
+        print("\n" + "=" * 75)
+        print("Dashboard refreshes automatically.")
+        print("Press Ctrl+C to stop monitoring.")
+        print("To terminate a process, use:")
+        print("python3 linux_system_monitor.py --kill PID")
+        print("=" * 75)
+
+        time.sleep(REFRESH_INTERVAL)
+
+
+def terminate_process(pid):
+    """Terminate a selected process after confirmation."""
+
+    try:
+        process = psutil.Process(pid)
+
+        print("\nSelected Process")
+        print("-" * 40)
+        print(f"PID  : {process.pid}")
+        print(f"Name : {process.name()}")
+
+        confirmation = input(
+            "\nDo you want to terminate this process? (yes/no): "
+        )
+
+        if confirmation.lower() == "yes":
+            process.terminate()
+
+            try:
+                process.wait(timeout=5)
+                print("Process terminated successfully.")
+
+            except psutil.TimeoutExpired:
+                print("Process did not terminate within 5 seconds.")
+                print("No forceful termination was performed.")
+
+        else:
+            print("Process termination cancelled.")
+
+    except psutil.NoSuchProcess:
+        print("Error: Process does not exist.")
+
+    except psutil.AccessDenied:
+        print("Error: Permission denied.")
+
+    except Exception as error:
+        print("Error:", error)
+
+
+def main():
+    """Main program."""
+
+    parser = argparse.ArgumentParser(
+        description="Linux System Resource and Process Monitor"
+    )
+
+    parser.add_argument(
+        "--kill",
+        type=int,
+        metavar="PID",
+        help="Terminate a selected process after confirmation"
+    )
+
+    args = parser.parse_args()
+
+    if args.kill is not None:
+        terminate_process(args.kill)
+
+    else:
+        try:
+            display_dashboard()
+
+        except KeyboardInterrupt:
+            print("\nSystem monitoring stopped.")
+
+
+if __name__ == "__main__":
+main()
+
